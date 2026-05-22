@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Hyrox Readiness",
+    "slug": "hyrox-readiness",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.hyroxreadiness.app"
+    },
+    "android": {
+      "package": "com.hyroxreadiness.app"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
+  }
+}
