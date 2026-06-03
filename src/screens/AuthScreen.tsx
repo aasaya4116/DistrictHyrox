@@ -61,7 +61,7 @@ export default function AuthScreen() {
 
       {/* Logo overlay on image */}
       <View style={styles.logoOverlay}>
-        <Text style={styles.logo}>FORGE</Text>
+        <Text style={styles.logo}>DISTRICT ROXSTAR</Text>
         <Text style={styles.tagline}>Built for Hyrox. Built for you.</Text>
       </View>
 
@@ -163,10 +163,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   logo: {
-    fontSize: 56,
+    fontSize: 36,
     fontWeight: '900',
     color: COLORS.primary,
-    letterSpacing: 10,
+    letterSpacing: 6,
   },
   tagline: {
     fontSize: 13,
