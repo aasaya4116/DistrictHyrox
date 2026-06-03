@@ -27,27 +27,65 @@ function todayISO(): string {
   return new Date().toISOString().split('T')[0];
 }
 
-export default function HomeScreen({ onWorkoutPress }: { onWorkoutPress: (w: Workout) => void }) {
+function getMondayISO(): string {
+  const d = new Date();
+  const day = d.getDay();
+  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+  d.setDate(diff);
+  return d.toISOString().split('T')[0];
+}
+
+function getSundayISO(): string {
+  const d = new Date();
+  const day = d.getDay();
+  const diff = d.getDate() + (day === 0 ? 0 : 7 - day);
+  d.setDate(diff);
+  return d.toISOString().split('T')[0];
+}
+
+export default function HomeScreen({
+  onWorkoutPress,
+  refreshKey,
+}: {
+  onWorkoutPress: (w: Workout) => void;
+  refreshKey?: number;
+}) {
   const insets = useSafeAreaInsets();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [todayWorkout, setTodayWorkout] = useState<Workout | null>(null);
   const [weekWorkouts, setWeekWorkouts] = useState<Workout[]>([]);
   const [completedToday, setCompletedToday] = useState(false);
+  const [weeklyLogCount, setWeeklyLogCount] = useState(0);
+  const [streak, setStreak] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [markingComplete, setMarkingComplete] = useState(false);
 
   const load = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
-    const [{ data: profileData }, { data: workoutData }] = await Promise.all([
+    const monday = getMondayISO();
+    const sunday = getSundayISO();
+
+    const [{ data: profileData }, { data: workoutData }, { data: weekLogs }, { data: recentLogs }] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', user.id).single(),
       supabase.from('workouts')
         .select('*')
         .eq('user_id', user.id)
-        .gte('scheduled_date', getMondayISO())
-        .lte('scheduled_date', getSundayISO())
+        .gte('scheduled_date', monday)
+        .lte('scheduled_date', sunday)
         .order('scheduled_date'),
+      supabase.from('workout_logs')
+        .select('workout_id, completed_at')
+        .eq('user_id', user.id)
+        .gte('completed_at', monday + 'T00:00:00')
+        .lte('completed_at', sunday + 'T23:59:59'),
+      supabase.from('workout_logs')
+        .select('completed_at')
+        .eq('user_id', user.id)
+        .gte('completed_at', new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString())
+        .order('completed_at', { ascending: false }),
     ]);
 
     if (profileData) setProfile(profileData as any);
@@ -58,47 +96,52 @@ export default function HomeScreen({ onWorkoutPress }: { onWorkoutPress: (w: Wor
       setTodayWorkout(todayW as any);
       setWeekWorkouts(workoutData as any);
 
-      if (todayW) {
-        const { data: log } = await supabase.from('workout_logs')
-          .select('id').eq('workout_id', todayW.id).eq('user_id', user.id).maybeSingle();
-        setCompletedToday(!!log);
+      if (todayW && weekLogs) {
+        setCompletedToday(weekLogs.some((l: any) => l.workout_id === todayW.id));
       }
     }
+
+    setWeeklyLogCount(weekLogs?.length || 0);
+
+    // Calculate streak: consecutive days with at least one log, going back from today
+    if (recentLogs) {
+      const logDates = new Set(recentLogs.map((l: any) => l.completed_at.split('T')[0]));
+      let s = 0;
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      while (logDates.has(d.toISOString().split('T')[0])) {
+        s++;
+        d.setDate(d.getDate() - 1);
+      }
+      setStreak(s);
+    }
+
     setLoading(false);
     setRefreshing(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
-
-  function getMondayISO(): string {
-    const d = new Date();
-    const day = d.getDay();
-    const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-    d.setDate(diff);
-    return d.toISOString().split('T')[0];
-  }
-
-  function getSundayISO(): string {
-    const d = new Date();
-    const day = d.getDay();
-    const diff = d.getDate() + (day === 0 ? 0 : 7 - day);
-    d.setDate(diff);
-    return d.toISOString().split('T')[0];
-  }
+  useEffect(() => { load(); }, [load, refreshKey]);
 
   async function markComplete() {
-    if (!todayWorkout) return;
+    if (!todayWorkout || completedToday || markingComplete) return;
+    setMarkingComplete(true);
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!user) { setMarkingComplete(false); return; }
     await supabase.from('workout_logs').insert({
       user_id: user.id,
       workout_id: todayWorkout.id,
       completed_at: new Date().toISOString(),
     });
     setCompletedToday(true);
+    setWeeklyLogCount(c => c + 1);
+    setStreak(s => {
+      // Only increment streak if today isn't already counted
+      const today = todayISO();
+      return s === 0 ? 1 : s; // simplified: bump if no streak yet
+    });
+    setMarkingComplete(false);
   }
 
-  const completedThisWeek = weekWorkouts.filter((w: any) => w.completed).length;
   const tierData = profile ? FITNESS_TIERS[profile.fitness_tier as 1 | 2 | 3 | 4] : null;
 
   if (loading) {
@@ -156,9 +199,21 @@ export default function HomeScreen({ onWorkoutPress }: { onWorkoutPress: (w: Wor
             </View>
 
             {!completedToday ? (
-              <TouchableOpacity style={styles.startBtn} onPress={() => onWorkoutPress(todayWorkout)}>
-                <Text style={styles.startBtnText}>View Workout →</Text>
-              </TouchableOpacity>
+              <View style={styles.actionRow}>
+                <TouchableOpacity
+                  style={styles.viewBtn}
+                  onPress={() => onWorkoutPress(todayWorkout)}
+                >
+                  <Text style={styles.viewBtnText}>Details</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.doneBtn, markingComplete && styles.doneBtnDisabled]}
+                  onPress={markComplete}
+                  disabled={markingComplete}
+                >
+                  <Text style={styles.doneBtnText}>{markingComplete ? '...' : 'Done ✓'}</Text>
+                </TouchableOpacity>
+              </View>
             ) : (
               <View style={styles.doneRow}>
                 <Text style={styles.doneText}>Completed</Text>
@@ -195,11 +250,21 @@ export default function HomeScreen({ onWorkoutPress }: { onWorkoutPress: (w: Wor
         </View>
       </View>
 
-      {/* Stats Row */}
-      <View style={styles.statsRow}>
-        <StatCard label="Workouts" value={`${completedThisWeek}`} sub="this week" />
-        <StatCard label="Race Target" value={`${tierData?.targetFinishMin}min`} sub="Doubles Open" />
-        <StatCard label="Phase" value="1" sub="Running Base" />
+      {/* Stats Grid */}
+      <View style={styles.statsGrid}>
+        <View style={styles.statsRow}>
+          <StatCard label="This Week" value={`${weeklyLogCount}`} sub="workouts done" />
+          <StatCard
+            label="Streak"
+            value={`${streak}`}
+            sub={streak === 1 ? 'day' : 'days'}
+            highlight={streak >= 3}
+          />
+        </View>
+        <View style={styles.statsRow}>
+          <StatCard label="Race Target" value={`${tierData?.targetFinishMin}min`} sub="Doubles Open" />
+          <StatCard label="Phase" value="1" sub="Running Base" />
+        </View>
       </View>
 
       <View style={styles.bottomPad} />
@@ -207,11 +272,11 @@ export default function HomeScreen({ onWorkoutPress }: { onWorkoutPress: (w: Wor
   );
 }
 
-function StatCard({ label, value, sub }: { label: string; value: string; sub: string }) {
+function StatCard({ label, value, sub, highlight }: { label: string; value: string; sub: string; highlight?: boolean }) {
   return (
-    <View style={styles.statCard}>
+    <View style={[styles.statCard, highlight && styles.statCardHighlight]}>
       <Text style={styles.statLabel}>{label}</Text>
-      <Text style={styles.statValue}>{value}</Text>
+      <Text style={[styles.statValue, highlight && styles.statValueHighlight]}>{value}</Text>
       <Text style={styles.statSub}>{sub}</Text>
     </View>
   );
@@ -249,8 +314,18 @@ const styles = StyleSheet.create({
     paddingVertical: 4, fontSize: 12, color: COLORS.gray, fontWeight: '600',
   },
   partnerChip: { backgroundColor: '#1F2200', color: COLORS.primary },
-  startBtn: { backgroundColor: COLORS.primary, borderRadius: 12, padding: 14, alignItems: 'center' },
-  startBtnText: { fontSize: 15, fontWeight: '800', color: COLORS.dark },
+  actionRow: { flexDirection: 'row', gap: 10 },
+  viewBtn: {
+    flex: 1, backgroundColor: COLORS.darkSurface, borderRadius: 12,
+    padding: 14, alignItems: 'center',
+  },
+  viewBtnText: { fontSize: 14, fontWeight: '700', color: COLORS.gray },
+  doneBtn: {
+    flex: 2, backgroundColor: COLORS.primary, borderRadius: 12,
+    padding: 14, alignItems: 'center',
+  },
+  doneBtnDisabled: { opacity: 0.5 },
+  doneBtnText: { fontSize: 15, fontWeight: '800', color: COLORS.dark },
   doneRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 8 },
   doneText: { color: COLORS.success, fontWeight: '700', fontSize: 15 },
   restCard: {
@@ -267,12 +342,15 @@ const styles = StyleSheet.create({
   weekDayLabelToday: { color: COLORS.primary },
   weekDot: { width: 8, height: 8, borderRadius: 4 },
   weekDotEmpty: { backgroundColor: COLORS.darkSurface },
-  statsRow: { flexDirection: 'row', paddingHorizontal: 20, gap: 10, marginBottom: 8 },
+  statsGrid: { paddingHorizontal: 20, gap: 10, marginBottom: 8 },
+  statsRow: { flexDirection: 'row', gap: 10 },
   statCard: {
     flex: 1, backgroundColor: COLORS.darkCard, borderRadius: 16, padding: 14, alignItems: 'center', gap: 2,
   },
+  statCardHighlight: { backgroundColor: '#1F2200', borderWidth: 1, borderColor: COLORS.primary + '40' },
   statLabel: { fontSize: 10, color: COLORS.gray, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
   statValue: { fontSize: 22, fontWeight: '900', color: COLORS.white },
+  statValueHighlight: { color: COLORS.primary },
   statSub: { fontSize: 10, color: COLORS.gray },
   bottomPad: { height: 32 },
 });

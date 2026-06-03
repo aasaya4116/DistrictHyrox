@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, Alert, Modal, TextInput,
@@ -55,6 +55,11 @@ const WORKOUT_EDUCATION: Record<string, { why: string; science: string; hyroxLin
     science: 'Training creates micro-damage in muscles and stress on your nervous system. Adaptation — getting fitter, stronger, faster — happens during rest when your body repairs and overcompensates. No rest means no adaptation. Sleep 7-9 hours.',
     hyroxLink: 'The athletes who show up to DC Hyrox in September strongest will not be the ones who trained the most. They\'ll be the ones who recovered the best.',
   },
+  hyrox_mini: {
+    why: 'Hyrox Minis hit every key movement in 30-45 minutes — the highest return-on-time training you can do.',
+    science: 'Short, high-density circuits build both aerobic capacity and muscular endurance simultaneously. Repeating the Ski-Row-Burpee-Wall Ball-Run sequence trains your body to transition between modalities quickly, which is exactly what a Hyrox race demands every 1km. Two sessions per week builds a movement vocabulary your body can recall under race-day fatigue.',
+    hyroxLink: 'Mini A is your standard conditioning hit. Mini B is shorter but faster — builds explosive output. Mini C leads with a 1km run then hits stations, which is the exact run→station pattern of the race. Rotate through all three so no weakness goes untrained.',
+  },
   strength: {
     why: 'Functional strength supports every Hyrox station and protects you from injury.',
     science: 'Hyrox\'s sled, carry, and lunge stations require significant lower body and posterior chain strength. Strength training also increases tendon resilience, which reduces injury risk during high running volume phases.',
@@ -62,6 +67,14 @@ const WORKOUT_EDUCATION: Record<string, { why: string; science: string; hyroxLin
   },
 };
 
+const RATING_EMOJIS = ['😫', '😕', '😐', '😊', '🔥'];
+
+interface LastLog {
+  completed_at: string;
+  rating: number | null;
+  perceived_effort: number | null;
+  notes: string | null;
+}
 
 interface Props {
   workout: Workout | null;
@@ -73,15 +86,52 @@ interface Props {
 export default function WorkoutDetailScreen({ workout, visible, onClose, onCompleted }: Props) {
   const [logging, setLogging] = useState(false);
   const [notes, setNotes] = useState('');
-  const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5 | null>(null);
-  const [effort, setEffort] = useState<1 | 2 | 3 | 4 | 5 | null>(null);
+  const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(3);
+  const [effort, setEffort] = useState<1 | 2 | 3 | 4 | 5>(3);
   const [completing, setCompleting] = useState(false);
+  const [lastLog, setLastLog] = useState<LastLog | null>(null);
+
+  useEffect(() => {
+    if (!visible || !workout) return;
+    setLastLog(null);
+    const workoutType = (workout as any).workout_type || workout.workoutType;
+
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (!user) return;
+      // Find all workouts of same type, then get most recent log for any of them
+      supabase.from('workouts')
+        .select('id')
+        .eq('user_id', user.id)
+        .eq('workout_type', workoutType)
+        .neq('id', workout.id)
+        .then(({ data: sameType }) => {
+          if (!sameType?.length) return;
+          const ids = sameType.map((w: any) => w.id);
+          supabase.from('workout_logs')
+            .select('completed_at, rating, perceived_effort, notes')
+            .eq('user_id', user.id)
+            .in('workout_id', ids)
+            .order('completed_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+            .then(({ data }) => { if (data) setLastLog(data as LastLog); });
+        });
+    });
+  }, [visible, workout]);
 
   if (!workout) return null;
 
   const typeColor = WORKOUT_TYPE_COLORS[workout.workoutType || (workout as any).workout_type] || COLORS.primary;
   const typeLabel = WORKOUT_TYPE_LABELS[workout.workoutType || (workout as any).workout_type] || '';
   const isRest = (workout.workoutType || (workout as any).workout_type) === 'rest';
+
+  function resetForm() {
+    setLogging(false);
+    setNotes('');
+    setRating(3);
+    setEffort(3);
+    setLastLog(null);
+  }
 
   async function handleComplete() {
     setCompleting(true);
@@ -94,15 +144,12 @@ export default function WorkoutDetailScreen({ workout, visible, onClose, onCompl
         workout_id: workout.id,
         completed_at: new Date().toISOString(),
         notes: notes || null,
-        rating: rating || null,
-        perceived_effort: effort || null,
+        rating,
+        perceived_effort: effort,
       });
 
       onCompleted();
-      setLogging(false);
-      setNotes('');
-      setRating(null);
-      setEffort(null);
+      resetForm();
       onClose();
       Alert.alert('Nice work!', 'Workout logged. Keep showing up.');
     } catch (e: any) {
@@ -112,13 +159,18 @@ export default function WorkoutDetailScreen({ workout, visible, onClose, onCompl
     }
   }
 
+  function handleClose() {
+    resetForm();
+    onClose();
+  }
+
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
       <View style={styles.container}>
         <ScrollView>
           {/* Header */}
           <View style={[styles.header, { borderBottomColor: typeColor + '30' }]}>
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
+            <TouchableOpacity style={styles.closeBtn} onPress={handleClose}>
               <Text style={styles.closeBtnText}>✕</Text>
             </TouchableOpacity>
             <View style={[styles.badge, { backgroundColor: typeColor + '22' }]}>
@@ -180,9 +232,7 @@ export default function WorkoutDetailScreen({ workout, visible, onClose, onCompl
             const type = workout.workoutType || (workout as any).workout_type;
             const edu = WORKOUT_EDUCATION[type];
             if (!edu) return null;
-            return (
-              <EducationCard edu={edu} />
-            );
+            return <EducationCard edu={edu} />;
           })()}
 
           {/* Doubles tip */}
@@ -205,6 +255,27 @@ export default function WorkoutDetailScreen({ workout, visible, onClose, onCompl
             <View style={styles.logSection}>
               <Text style={styles.sectionTitle}>HOW DID IT GO?</Text>
 
+              {/* Last time card */}
+              {lastLog && (
+                <View style={styles.lastLogCard}>
+                  <Text style={styles.lastLogTitle}>Last time</Text>
+                  <View style={styles.lastLogRow}>
+                    <Text style={styles.lastLogDate}>
+                      {new Date(lastLog.completed_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                    </Text>
+                    {lastLog.rating && (
+                      <Text style={styles.lastLogEmoji}>{RATING_EMOJIS[lastLog.rating - 1]}</Text>
+                    )}
+                    {lastLog.perceived_effort && (
+                      <Text style={styles.lastLogEffort}>Effort {lastLog.perceived_effort}/5</Text>
+                    )}
+                  </View>
+                  {lastLog.notes ? (
+                    <Text style={styles.lastLogNotes} numberOfLines={2}>{lastLog.notes}</Text>
+                  ) : null}
+                </View>
+              )}
+
               <Text style={styles.logLabel}>Perceived Effort (1=Easy, 5=All Out)</Text>
               <View style={styles.ratingRow}>
                 {[1, 2, 3, 4, 5].map(n => (
@@ -220,7 +291,7 @@ export default function WorkoutDetailScreen({ workout, visible, onClose, onCompl
 
               <Text style={styles.logLabel}>Overall Rating</Text>
               <View style={styles.ratingRow}>
-                {['😫', '😕', '😐', '😊', '🔥'].map((emoji, i) => (
+                {RATING_EMOJIS.map((emoji, i) => (
                   <TouchableOpacity
                     key={i}
                     style={[styles.emojiBtn, rating === i + 1 && styles.emojiBtnActive]}
@@ -353,6 +424,16 @@ const styles = StyleSheet.create({
   },
   completeBtnText: { fontSize: 16, fontWeight: '900', color: COLORS.dark },
   logSection: { padding: 20, gap: 12 },
+  lastLogCard: {
+    backgroundColor: COLORS.darkSurface, borderRadius: 12, padding: 14, gap: 6,
+    borderLeftWidth: 3, borderLeftColor: COLORS.primary + '60',
+  },
+  lastLogTitle: { fontSize: 10, fontWeight: '700', color: COLORS.gray, letterSpacing: 1, textTransform: 'uppercase' },
+  lastLogRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  lastLogDate: { fontSize: 13, color: COLORS.white, fontWeight: '600' },
+  lastLogEmoji: { fontSize: 16 },
+  lastLogEffort: { fontSize: 12, color: COLORS.gray },
+  lastLogNotes: { fontSize: 12, color: COLORS.gray, lineHeight: 17 },
   logLabel: { fontSize: 13, color: COLORS.gray, fontWeight: '600' },
   ratingRow: { flexDirection: 'row', gap: 10 },
   ratingBtn: {

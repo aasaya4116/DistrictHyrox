@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, Alert,
+  StyleSheet, Alert, ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { COLORS, FITNESS_TIERS, NUTRITION, HYROX_STATIONS } from '../constants/hyrox';
+import { generatePlan } from '../utils/planGenerator';
+import { FitnessTier } from '../types';
 
 const RACE_DATE = new Date('2026-09-01');
 
@@ -16,6 +18,7 @@ export default function ProfileScreen() {
   const [loggingNutrition, setLoggingNutrition] = useState(false);
   const [proteinCheck, setProteinCheck] = useState<'yes' | 'mostly' | 'no' | null>(null);
   const [hydrationCheck, setHydrationCheck] = useState<'yes' | 'mostly' | 'no' | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
 
   useEffect(() => { loadProfile(); }, []);
 
@@ -45,6 +48,75 @@ export default function ProfileScreen() {
     setLoggingNutrition(false);
     loadProfile();
     Alert.alert('Logged!', 'Nutrition check saved.');
+  }
+
+  async function handleRegeneratePlan() {
+    Alert.alert(
+      'Regenerate Plan',
+      'This will rebuild your full 20-week plan starting from today. Your logged workouts are kept. Continue?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Regenerate',
+          style: 'destructive',
+          onPress: async () => {
+            setRegenerating(true);
+            try {
+              const { data: { user } } = await supabase.auth.getUser();
+              if (!user || !profile) return;
+
+              const planId = `plan-${user.id}-${Date.now()}`;
+              const startDate = new Date();
+              const tier = profile.fitness_tier as FitnessTier;
+
+              // Delete existing plans (cascades to workouts)
+              await supabase.from('training_plans').delete().eq('user_id', user.id);
+
+              // Insert new plan record
+              const { error: planError } = await supabase.from('training_plans').insert({
+                id: planId,
+                user_id: user.id,
+                fitness_tier: tier,
+                race_date: '2026-09-01',
+                start_date: startDate.toISOString().split('T')[0],
+                total_weeks: 20,
+              });
+              if (planError) throw planError;
+
+              // Generate and insert workouts in batches of 50
+              const workouts = generatePlan(user.id, planId, tier, startDate, 20);
+              const rows = workouts.map(w => ({
+                id: w.id,
+                plan_id: w.planId,
+                user_id: w.userId,
+                week_number: w.weekNumber,
+                day_of_week: w.dayOfWeek,
+                scheduled_date: w.scheduledDate,
+                phase: w.phase,
+                workout_type: w.workoutType,
+                title: w.title,
+                description: w.description,
+                duration_minutes: w.durationMinutes,
+                distance_km: w.distanceKm || null,
+                details: w.details,
+                is_partner_session: w.isPartnerSession,
+              }));
+
+              for (let i = 0; i < rows.length; i += 50) {
+                const { error } = await supabase.from('workouts').insert(rows.slice(i, i + 50));
+                if (error) throw error;
+              }
+
+              Alert.alert('Done!', 'Your 20-week plan is ready. Pull to refresh on the Home tab.');
+            } catch (e: any) {
+              Alert.alert('Error', e.message);
+            } finally {
+              setRegenerating(false);
+            }
+          },
+        },
+      ]
+    );
   }
 
   async function handleSignOut() {
@@ -199,6 +271,22 @@ export default function ProfileScreen() {
         </View>
       </View>
 
+      {/* Regenerate Plan */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>TRAINING PLAN</Text>
+        <TouchableOpacity
+          style={[styles.regenerateBtn, regenerating && styles.regenerateBtnDisabled]}
+          onPress={handleRegeneratePlan}
+          disabled={regenerating}
+        >
+          {regenerating
+            ? <ActivityIndicator color={COLORS.dark} />
+            : <Text style={styles.regenerateBtnText}>Regenerate 20-Week Plan</Text>
+          }
+        </TouchableOpacity>
+        <Text style={styles.regenerateHint}>Rebuilds your full schedule from today. Logged workouts are not affected.</Text>
+      </View>
+
       {/* Sign Out */}
       <TouchableOpacity style={styles.signOutBtn} onPress={handleSignOut}>
         <Text style={styles.signOutText}>Sign Out</Text>
@@ -279,6 +367,13 @@ const styles = StyleSheet.create({
   integrationRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray + '60' },
   integrationName: { fontSize: 14, fontWeight: '600', color: COLORS.white },
   integrationStatus: { fontSize: 12, color: COLORS.gray },
+  regenerateBtn: {
+    backgroundColor: COLORS.darkCard, borderRadius: 12, padding: 16,
+    alignItems: 'center', borderWidth: 1, borderColor: COLORS.primary + '40',
+  },
+  regenerateBtnDisabled: { opacity: 0.5 },
+  regenerateBtnText: { fontSize: 15, fontWeight: '700', color: COLORS.primary },
+  regenerateHint: { fontSize: 12, color: COLORS.gray, marginTop: 8, textAlign: 'center' },
   signOutBtn: { margin: 20, padding: 16, alignItems: 'center' },
   signOutText: { fontSize: 15, color: COLORS.accent, fontWeight: '600' },
   bottomPad: { height: 32 },

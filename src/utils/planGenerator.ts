@@ -18,7 +18,6 @@ function getPhase(weekNumber: number): Phase {
 }
 
 // ─── Volume Scaling ───────────────────────────────────────────────────────────
-// Returns a 0-1 progression multiplier for the given week (periodized)
 
 function volumeMultiplier(weekNumber: number): number {
   const progression: Record<number, number> = {
@@ -53,7 +52,7 @@ function buildEasyRun(tier: FitnessTier, weekNumber: number): { km: number; dura
 function buildTempoRun(tier: FitnessTier, weekNumber: number): { km: number; durationMin: number; details: WorkoutDetail[] } {
   const tierData = FITNESS_TIERS[tier];
   const km = Math.round((2 + weekNumber * 0.15) * volumeMultiplier(weekNumber) * 10) / 10;
-  const durationMin = Math.round(km * tierData.tempoPaceMinPerKm + 20); // includes warm-up/cool-down
+  const durationMin = Math.round(km * tierData.tempoPaceMinPerKm + 20);
   return {
     km,
     durationMin,
@@ -173,9 +172,63 @@ function buildRaceSimulation(tier: FitnessTier, weekNumber: number): { durationM
   };
 }
 
+// ─── Hyrox Minis ─────────────────────────────────────────────────────────────
+// Three rotating mini workouts hit all key Hyrox movements in ~30-45 min.
+// Variant is derived from (weekNumber + dayOfWeek) % 3 so A/B/C rotate across
+// both weeks and days, preventing the same mini back-to-back.
+
+function buildHyroxMiniA(): { durationMin: number; details: WorkoutDetail[] } {
+  return {
+    durationMin: 45,
+    details: [
+      { name: '4 Rounds — Rest 1 min between rounds', notes: 'Complete all 5 movements as a circuit, then rest 1 minute' },
+      { name: 'SkiErg', distance: '400m', notes: 'Steady pull, full arm extension overhead' },
+      { name: 'Row', distance: '500m', notes: 'Legs-body-arms sequence, target 2:05/500m' },
+      { name: 'Burpee Broad Jumps', distance: '50m', notes: 'Full chest-to-floor, jump as far as possible each rep' },
+      { name: 'Wall Balls', reps: 20, notes: '6kg (M) / 4kg (W) — full squat depth, hit the target' },
+      { name: 'Run', distance: '500m', notes: 'Race pace — link the stations like race day' },
+    ],
+  };
+}
+
+function buildHyroxMiniB(): { durationMin: number; details: WorkoutDetail[] } {
+  return {
+    durationMin: 35,
+    details: [
+      { name: '3 Rounds — Rest 2 min between rounds', notes: 'Shorter distances, push the pace — quality over quantity' },
+      { name: 'SkiErg', distance: '300m', notes: 'Aggressive pace — faster than race pace' },
+      { name: 'Row', distance: '300m', notes: 'Strong drive, target sub-2:00/500m pace' },
+      { name: 'Burpee Broad Jumps', distance: '30m', notes: 'Explosive jumps, maintain chest-to-floor standard' },
+      { name: 'Wall Balls', reps: 12, notes: '6kg (M) / 4kg (W) — unbroken if possible' },
+      { name: 'Run', distance: '400m', notes: 'Hard effort — this is a speed developer' },
+    ],
+  };
+}
+
+function buildHyroxMiniC(): { durationMin: number; details: WorkoutDetail[] } {
+  return {
+    durationMin: 40,
+    details: [
+      { name: '3 Rounds — Rest as needed between rounds', notes: 'Run-focused mini — simulates the run→station→run pattern' },
+      { name: 'Run', distance: '1km', notes: 'Race pace — lead into the stations fresh' },
+      { name: 'Wall Balls', reps: 25, notes: '6kg (M) / 4kg (W) — break into sets of 10+8+7 if needed' },
+      { name: 'Row', distance: '500m', notes: 'Steady effort after the run — don\'t blow up here' },
+      { name: 'Sandbag Lunges / Walking Lunges', distance: '20m', notes: '20kg (M) / 10kg (W) or bodyweight — knee to floor each rep' },
+      { name: 'Burpees', reps: 15, notes: 'Full chest-to-floor, jump and clap overhead — keep moving' },
+    ],
+  };
+}
+
+function buildHyroxMini(weekNumber: number, dayOfWeek: number): { durationMin: number; details: WorkoutDetail[]; variant: 'A' | 'B' | 'C' } {
+  const v = (weekNumber + dayOfWeek) % 3;
+  if (v === 0) return { ...buildHyroxMiniA(), variant: 'A' };
+  if (v === 1) return { ...buildHyroxMiniB(), variant: 'B' };
+  return { ...buildHyroxMiniC(), variant: 'C' };
+}
+
 // ─── Weekly Schedule Templates ────────────────────────────────────────────────
-// Returns array of [dayOfWeek, workoutType] for a given phase
 // dayOfWeek: 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
+// Hyrox Minis appear 2x/week minimum across all phases.
 
 type DayPlan = { day: number; type: WorkoutType };
 
@@ -184,58 +237,61 @@ function getWeekTemplate(phase: Phase, tier: FitnessTier, weekNumber: number): D
 
   switch (phase) {
     case 'running_base':
+      // Minis replace active_recovery — builds station exposure from week 1
       if (tier <= 2) {
         return [
           { day: 0, type: 'rest' },
           { day: 1, type: 'easy_run' },
-          { day: 2, type: 'active_recovery' },
+          { day: 2, type: 'hyrox_mini' },
           { day: 3, type: isDeloadWeek ? 'easy_run' : 'tempo_run' },
           { day: 4, type: 'rest' },
           { day: 5, type: 'easy_run' },
-          { day: 6, type: 'active_recovery' },
+          { day: 6, type: 'hyrox_mini' },
         ];
       }
       return [
         { day: 0, type: 'long_run' },
         { day: 1, type: 'easy_run' },
-        { day: 2, type: 'active_recovery' },
+        { day: 2, type: 'hyrox_mini' },
         { day: 3, type: isDeloadWeek ? 'easy_run' : 'tempo_run' },
         { day: 4, type: 'rest' },
         { day: 5, type: isDeloadWeek ? 'easy_run' : 'intervals' },
-        { day: 6, type: 'active_recovery' },
+        { day: 6, type: 'hyrox_mini' },
       ];
 
     case 'build':
+      // Tue becomes mini (intro), Fri keeps full station circuit, Sat mini
       if (tier <= 2) {
         return [
           { day: 0, type: 'long_run' },
           { day: 1, type: 'easy_run' },
-          { day: 2, type: 'station_circuit' },
+          { day: 2, type: 'hyrox_mini' },
           { day: 3, type: 'rest' },
           { day: 4, type: isDeloadWeek ? 'easy_run' : 'tempo_run' },
           { day: 5, type: 'station_circuit' },
-          { day: 6, type: 'active_recovery' },
+          { day: 6, type: 'hyrox_mini' },
         ];
       }
       return [
         { day: 0, type: 'long_run' },
         { day: 1, type: 'easy_run' },
-        { day: 2, type: 'station_circuit' },
+        { day: 2, type: 'hyrox_mini' },
         { day: 3, type: isDeloadWeek ? 'easy_run' : 'intervals' },
         { day: 4, type: 'partner_session' },
         { day: 5, type: 'station_circuit' },
-        { day: 6, type: 'active_recovery' },
+        { day: 6, type: 'hyrox_mini' },
       ];
 
     case 'hyrox_specific':
+      // Peak phase: full circuit + partner session + race sim + 2 minis
       return [
         { day: 0, type: isDeloadWeek ? 'easy_run' : 'full_simulation' },
         { day: 1, type: 'easy_run' },
-        { day: 2, type: 'station_circuit' },
+        { day: 2, type: 'hyrox_mini' },
         { day: 3, type: isDeloadWeek ? 'active_recovery' : 'intervals' },
         { day: 4, type: 'partner_session' },
         { day: 5, type: 'station_circuit' },
-        { day: 6, type: 'active_recovery' },
+        { day: 6, type: 'hyrox_mini' },
       ];
 
     case 'taper':
@@ -335,6 +391,18 @@ function buildWorkout(
       isPartnerSession = true;
       break;
     }
+    case 'hyrox_mini': {
+      const m = buildHyroxMini(weekNumber, dayOfWeek);
+      title = `Hyrox Mini ${m.variant}`;
+      description = m.variant === 'A'
+        ? '4-round circuit hitting Ski, Row, Burpee Broad Jumps, Wall Balls, and a 500m run. Short rest — keep the intensity.'
+        : m.variant === 'B'
+        ? '3-round speed circuit. Shorter distances, harder effort. Builds the explosive output you need between Hyrox stations.'
+        : '3-round run-focused mini. 1km run into station work — exactly how race day feels. Build the run-to-station tolerance.';
+      durationMin = m.durationMin;
+      details = m.details;
+      break;
+    }
     case 'active_recovery': {
       title = 'Active Recovery';
       description = 'Easy movement to flush out soreness. Do not push — recovery is where adaptation happens.';
@@ -394,7 +462,6 @@ export function generatePlan(
     const template = getWeekTemplate(phase, fitnessTier, week);
 
     for (const { day, type } of template) {
-      // Calculate the actual date for this workout
       const weekStartOffset = (week - 1) * 7;
       const dayOffset = weekStartOffset + day;
       const workoutDate = new Date(startDate);

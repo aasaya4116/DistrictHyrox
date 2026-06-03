@@ -11,6 +11,7 @@ export type WorkoutType =
   | 'station_circuit'
   | 'full_simulation'
   | 'partner_session'
+  | 'hyrox_mini'
   | 'strength'
   | 'active_recovery'
   | 'rest';
